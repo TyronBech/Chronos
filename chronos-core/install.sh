@@ -74,12 +74,31 @@ for unit in "${units[@]}"; do
 done
 systemctl daemon-reload
 systemctl start chronos-draft-cleanup.service
-systemctl enable --now chronos-core.socket chronos-approval.socket chronos-draft-cleanup.timer
-systemctl is-active chronos-core.socket chronos-approval.socket chronos-draft-cleanup.timer
-if ! runuser -u "$owner" -- test -w /run/chronos-approval.sock ||
-   runuser -u hermes -- test -w /run/chronos-approval.sock; then
+approval_socket_access() {
+    # Use the kernel access check instead of the distribution's external test utility.
+    runuser -u "$1" -- /usr/bin/python3 -I -S -c '
+import os
+import stat
+import sys
+
+path = sys.argv[1]
+if not stat.S_ISSOCK(os.stat(path).st_mode):
+    sys.exit("The approval path is not a Unix socket.")
+print("allowed" if os.access(path, os.W_OK) else "denied")
+' /run/chronos-approval.sock
+}
+
+systemctl enable --now chronos-core.socket chronos-draft-cleanup.timer
+systemctl start chronos-approval.socket
+if ! owner_access=$(approval_socket_access "$owner") ||
+   ! hermes_access=$(approval_socket_access hermes) ||
+   [[ $owner_access != allowed || $hermes_access != denied ]]; then
     systemctl disable --now chronos-approval.socket
-    printf '%s\n' 'Owner review socket access check failed.' >&2
+    printf 'Owner review socket access check failed (owner: %s, Hermes: %s).\n' \
+        "$owner_access" "${hermes_access:-error}" >&2
     exit 1
 fi
+printf 'Owner review socket access verified (owner: %s, Hermes: %s).\n' "$owner_access" "$hermes_access"
+systemctl enable chronos-approval.socket
+systemctl is-active chronos-core.socket chronos-approval.socket chronos-draft-cleanup.timer
 printf '%s\n' 'Sign out of Ubuntu and back in to pick up owner review access. Start chronos-chat and press F8 to review proposals.'
