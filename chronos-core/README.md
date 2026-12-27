@@ -1,54 +1,51 @@
-# Chronos Core — save and recall a goal
+# Chronos Core
 
-This release stages a goal from Hermes, saves the approved revision in PostgreSQL, and creates an Obsidian note. The VM setup already needs the `hermes` and `chronoscore` users, the socket-only `chronos` database with `pgvector`, and the `/srv/chronos/vault` vault. Goal lookup in this release uses a key such as `iphone-goal`.
+Hermes can propose a goal or Markdown note. Press **F8** in the `chronos-chat` window to review it in the owner panel. PostgreSQL stores approved revisions and Obsidian displays the latest approved Markdown in `Goals/` or `Notes/`. Semantic search ranks current approved goals and notes in PostgreSQL using pgvector and a small English embedding model running in the VM.
 
-## Updating an installed VM
+The VM setup needs the `hermes` and `chronoscore` users, the socket-only `chronos` database with pgvector, and the `/srv/chronos/vault` vault.
 
-Quit active Hermes chats, then download and extract the updated code. From the updated `chronos-core` folder, rerun `sudo bash install.sh` as your normal Ubuntu user. Reopen Hermes using your existing MCP configuration.
+## Install or update the VM
 
-## 1. Transfer and install
+1. Close any active Hermes chats. Extract the current project ZIP into a fresh folder in Ubuntu. Open Terminal in the extracted `chronos-core` folder from your normal Ubuntu account and run:
 
-1. Upload `chronos-core.zip` to your Restricted Google Drive location on Windows. Use your Ubuntu browser to download it inside the VM. In Ubuntu Files, open Downloads and extract the archive. The extracted folder is `chronos-core`.
-2. Open Ubuntu Terminal under your normal Ubuntu account. If you are still in Hermes chat, enter `/quit`, then type `exit` at the `hermes@Chronos` shell to return to your own account.
-3. Run these lines separately.
+   ```bash
+   sudo bash install.sh
+   ```
 
-```bash
-cd ~/Downloads/chronos-core
-sudo bash install.sh
-```
+   The installer checks PostgreSQL and pgvector, sets up semantic search and both local sockets, and starts the draft cleanup timer. Existing approved revisions stay intact. Old unanswered drafts expire under the new policy.
+2. Sign out of Ubuntu and sign in again so your normal account picks up the new approval group. Keep the dedicated `hermes` account outside the owner review and administrator groups.
+3. If Hermes is already connected to Chronos, the tool names and MCP server address stay the same. A fresh `chronos-chat` session discovers the updated tools. For a new Hermes installation, run:
 
-The installer installs the Python and socket relay packages, checks that peer authentication and `pgvector` work, creates the Chronos goal table, and starts the local socket. The final status should include `active`.
+   ```bash
+   sudo -iu hermes
+   export PATH="$HOME/.local/bin:$PATH"
+   /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py check-mcp
+   hermes mcp add chronos --command /usr/bin/socat --args STDIO UNIX-CONNECT:/run/chronos-core.sock
+   exit
+   ```
 
-## 2. Connect Hermes
+   Enable `propose_goal`, `get_goal`, `propose_note`, `get_note`, and `search_memories`. If you use the project SOUL template, update your guest copy from [chronos-soul.md](chronos-soul.md). [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
 
-In the same terminal, enter a fresh login shell for the Hermes user. This picks up the socket access group added by the installer.
+## Use the owner review panel
 
-```bash
-sudo -iu hermes
-export PATH="$HOME/.local/bin:$PATH"
-/opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py check-mcp
-hermes mcp add chronos --command /usr/bin/socat --args STDIO UNIX-CONNECT:/run/chronos-core.sock
-hermes config set platform_toolsets.cli '["clarify", "mcp-chronos"]'
-```
+1. From your **normal Ubuntu account**, run `chronos-chat`. To resume a previous conversation, run `chronos-chat sessions` and select it. The launcher opens Hermes under its dedicated account inside this terminal. Ubuntu may request your password at launch.
+2. Ask Hermes to save a goal or Markdown note. When Hermes returns the proposal number, press **F8** in that window. Select the numbered item in the **Chronos owner review** popup and read the stored draft. For a long note, scroll and press `q` to leave the preview.
+3. Enter **y** to approve and publish to Obsidian or **n** to discard the full draft from PostgreSQL. Press Enter to close without a decision. Unanswered drafts become ineligible for approval after 15 minutes, and periodic cleanup removes their stored contents. An approved revision remains in history.
 
-The connectivity check should print `Chronos MCP and PostgreSQL lookup verified.` It does not create a goal.
+The owner review socket is available to your Ubuntu account via the `chronos-approvers` group. Hermes uses a different socket to propose and look up records. Use the F8 popup for the approval decision and tell Hermes when you finish so it can look up the result.
 
-If the MCP setup shows a tool picker, enable `propose_goal` and `get_goal`, then save the connection. Hermes runs the relay as `hermes`. The Core process on the socket runs as `chronoscore` and connects to PostgreSQL as that user. [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
+For terminal fallback, review a note from your normal Ubuntu account with `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py show-note ID`. Use `approve-note` in place of `show-note` to approve it. Use `show` and `approve` for goals. If approval succeeds and Obsidian publication fails, check the vault permissions and rerun the matching `publish-note NOTE_KEY` or `publish GOAL_KEY` command with the same executable.
 
-If `hermes mcp add` cannot detect the tools, run `id` in the Hermes shell and check for `chronos-mcp` in the group list. A fresh `sudo -iu hermes` gets the new membership. From your normal account, `sudo systemctl status chronos-core.socket` should show that the socket is listening.
+## Save and revise a personal profile
 
-## 3. Save the iPhone goal from Hermes
+Ask Hermes to stage the approved profile draft as a note under `personal-profile`. Review it with F8 and open `Notes/personal-profile.md` in Obsidian. Notes support up to 12,000 Markdown characters each.
 
-1. Run `hermes sessions` and select **Plan an iPhone upgrade**, or open a new Hermes chat for a new goal.
-2. Ask, “Use Chronos to save my confirmed iPhone plan under `iphone-goal`.” Core shows the proposed goal in an approval panel. Review it, then choose **Yes** to save it to PostgreSQL and publish the Obsidian note.
-3. Open **Goals → iphone-goal** in Obsidian. Declining or dismissing the prompt leaves the draft unapproved.
+Quit the current Hermes conversation and start a fresh `chronos-chat`. Ask Hermes to load the approved `personal-profile` note. For a revision, ask it to change the relevant details and then approve the new draft. Ask for the revision IDs to recall an earlier approved version.
 
-If your Hermes session cannot display the prompt, it returns a pending proposal ID. From your normal Ubuntu terminal, use `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py show 1` to review the record. Use the same command with `approve` in place of `show` to approve it. Replace `1` with the ID Hermes returned.
+The same workflow works for goals. For example, ask Hermes to stage a goal under `camera-goal`, review it with F8, then use `get_goal` in a fresh chat to recall it.
 
-If Core reports that the goal is approved but publication failed, run `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py publish iphone-goal` after checking vault permissions.
+## Search by meaning
 
-## 4. Recall it in a fresh chat
+In a fresh chat, describe a stored detail in your own words and ask Hermes to use Chronos semantic search. Check for a `search_memories` call and the expected record. Search indexes newly approved notes and goals when needed and returns excerpts and record keys.
 
-Quit the active Hermes chat and start a fresh one using `hermes chat`, with no resume option. Ask, “Use Chronos to look up `iphone-goal`. What is my spending target and hard ceiling, and why did I change the storage requirement?”
-
-The test passes when the fresh chat shows a Chronos lookup and the answer matches the approved Obsidian note. The existing Hermes conversation is only used to propose the original record. PostgreSQL provides the result in the fresh chat.
+The embedding model runs on the VM CPU, with PostgreSQL and the Obsidian vault inside the VM. Hermes still sends its chat context and tool results to its configured conversation model.

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $EUID -eq 0 || $(id -un) == hermes || ! -w /run/chronos-approval.sock ]]; then
+    printf '%s\n' 'Open chronos-chat from your normal Ubuntu account after the Chronos upgrade. Sign out of Ubuntu and back in if the approval group was just added.' >&2
+    exit 1
+fi
+if [[ $# -eq 0 ]]; then
+    set -- chat
+fi
+
+unset TMUX
+printf '%s\n' 'Press F8 in chat to review and approve or discard a Chronos proposal.'
+exec /usr/bin/tmux -L chronos-owner -f /opt/chronos-core/chronos-chat.conf \
+    new-session -A -s chronos -- /usr/bin/sudo -iu hermes -- /home/hermes/.local/bin/hermes "$@"

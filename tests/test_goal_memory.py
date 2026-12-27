@@ -8,7 +8,8 @@ from pathlib import Path
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chronos-core"))
-from chronos import Core, propose_in_chat
+from approval import display_safe, handle_request
+from chronos import MCP_TOOLS, Core, NoteCore
 from goals import CoreError, GoalPlan
 
 
@@ -70,68 +71,96 @@ class GoalMemoryTests(unittest.TestCase):
         self.assertEqual(self.core.recall(self.key)["status"], "approved")
         self.assertTrue(self.core.publish(self.key).is_file())
 
-    def test_chat_confirmation_publishes_only_after_yes(self):
-        async def reply(message):
-            self.assertIn("Target: PHP 10,000", message)
-            self.assertIn("Spending ceiling: PHP 12,000", message)
-            self.assertEqual(self.core.recall(self.key)["status"], "not_found")
-            return True
+    def test_owner_reviews_and_approves_the_exact_pending_goal(self):
+        staged = self.core.propose(self.key, sample_plan())
+        proposal_id = staged["proposal_id"]
+        cores = {"goal": self.core}
+        reference = {"kind": "goal", "proposal_id": proposal_id}
 
-        saved = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), reply))
-        self.assertEqual(saved["status"], "approved")
+        owner_list = handle_request({"operation": "list"}, cores)["pending"]
+        self.assertIn(proposal_id, [record["id"] for record in owner_list])
+        preview = handle_request({"operation": "preview", **reference}, cores)
+        self.assertIn("Target: PHP 10,000", preview["markdown"])
+        self.assertIn("Spending ceiling: PHP 12,000", preview["markdown"])
+        self.assertEqual(self.core.recall(self.key)["status"], "not_found")
+        self.assertFalse(list(self.vault.iterdir()))
+
+        saved = handle_request({"operation": "approve", **reference}, cores)
+        self.assertEqual(saved["path"], f"Goals/{self.key}.md")
         self.assertTrue((self.vault / f"{self.key}.md").is_file())
-        self.assertEqual(self.core.recall(self.key)["revision_id"], saved["revision_id"])
+        self.assertEqual(self.core.recall(self.key)["revision_id"], proposal_id)
 
-        async def should_not_prompt(_message):
-            self.fail("An unchanged approved goal triggered another write prompt.")
+    def test_owner_cannot_approve_an_expired_goal(self):
+        saved = self.core.propose(self.key, sample_plan())
+        self.core.approve(saved["proposal_id"])
+        draft = self.core.propose(self.key, sample_plan(title="An unanswered draft"))
+        with self.core.connect() as conn:
+            conn.execute(
+                "UPDATE chronos_goal_revisions SET submitted_at = now() - interval '16 minutes' WHERE id = %s",
+                (draft["proposal_id"],),
+            )
 
-        repeated = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), should_not_prompt))
-        self.assertEqual(repeated["status"], "already_approved")
+        reference = {"kind": "goal", "proposal_id": draft["proposal_id"]}
+        for operation in ("preview", "approve"):
+            with self.subTest(operation=operation), self.assertRaises(CoreError):
+                handle_request({"operation": operation, **reference}, {"goal": self.core})
+        self.assertNotIn(draft["proposal_id"], [record["id"] for record in self.core.pending()])
+        self.assertEqual(self.core.recall(self.key)["revision_id"], saved["proposal_id"])
+        self.assertGreaterEqual(self.core.expire(), 1)
+        with self.assertRaisesRegex(CoreError, "not found"):
+            self.core.show(draft["proposal_id"])
+        self.assertEqual(self.core.recall(self.key)["revision_id"], saved["proposal_id"])
 
-    def test_decline_or_unavailable_prompt_leaves_goal_pending(self):
-        for answer, expected_status in (
-            (False, "not_approved"), (None, "approval_required"), ("yes", "not_approved")
-        ):
-            with self.subTest(answer=answer):
-                async def reply(_message):
-                    return answer
-
-                result = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), reply))
-                self.assertEqual(result["status"], expected_status)
-                self.assertIsNone(self.core.show(result["proposal_id"])["approved_at"])
-                self.assertEqual(self.core.recall(self.key)["status"], "not_found")
-                self.assertFalse(list(self.vault.iterdir()))
+    def test_approval_panel_displays_terminal_controls_as_text(self):
+        self.assertEqual(display_safe("A\x1b[B\r\nC\u202eD"), r"A\x1b[B" + "\n" + r"C\u202eD")
 
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP Python SDK is unavailable")
-    def test_mcp_save_then_recall_in_a_fresh_session(self):
+    def test_mcp_can_only_propose_and_can_recall_after_owner_approval(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
-        from mcp.types import ElicitResult
-
-        async def confirm(_context, params):
-            self.assertIn("Camera goal", params.message)
-            self.assertIn("save_goal", params.requestedSchema["properties"])
-            return ElicitResult(action="accept", content={"save_goal": True})
 
         async def scenario():
             core_path = Path(__file__).resolve().parents[1] / "chronos-core"
             code = (
-                "from pathlib import Path; from chronos import Core, build_server; "
-                f"build_server(Core({self.dsn!r}, Path({str(self.vault)!r}))).run()"
+                "from pathlib import Path; from chronos import Core, NoteCore, build_server; "
+                f"build_server(Core({self.dsn!r}, Path({str(self.vault)!r})), "
+                f"NoteCore({self.dsn!r}, Path({str(self.vault)!r}))).run()"
             )
             server = StdioServerParameters(command=sys.executable, args=["-c", code], cwd=core_path)
-            async with stdio_client(server) as (reader, writer), ClientSession(
-                reader, writer, elicitation_callback=confirm
-            ) as client:
+            note_core = NoteCore(self.dsn, self.vault)
+            note_key = self.key + "-note"
+
+            async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as client:
                 await client.initialize()
-                self.assertEqual({tool.name for tool in (await client.list_tools()).tools}, {"propose_goal", "get_goal"})
+                tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+                self.assertEqual(set(tools), MCP_TOOLS)
+                self.assertNotIn("save_goal", tools["propose_goal"].inputSchema["properties"])
+                self.assertNotIn("save_note", tools["propose_note"].inputSchema["properties"])
                 result = await client.call_tool("propose_goal", {"goal_key": self.key, "plan": sample_plan().model_dump()})
                 self.assertFalse(result.isError, result.content)
-                self.assertEqual(result.structuredContent["status"], "approved")
+                self.assertEqual(result.structuredContent["status"], "approval_required")
+                goal_id = result.structuredContent["proposal_id"]
+                result = await client.call_tool(
+                    "propose_note",
+                    {"note_key": note_key, "note": {"title": "Sample note", "markdown": "# Sample note"}},
+                )
+                self.assertFalse(result.isError, result.content)
+                self.assertEqual(result.structuredContent["status"], "approval_required")
+                note_id = result.structuredContent["proposal_id"]
+                self.assertEqual(self.core.recall(self.key)["status"], "not_found")
+                self.assertEqual(note_core.recall(note_key)["status"], "not_found")
+                self.assertFalse(list(self.vault.iterdir()))
+
+            handle_request({"operation": "approve", "kind": "goal", "proposal_id": goal_id}, {"goal": self.core})
+            handle_request({"operation": "approve", "kind": "note", "proposal_id": note_id}, {"note": note_core})
+
             async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as client:
                 await client.initialize()
                 result = await client.call_tool("get_goal", {"goal_key": self.key})
                 self.assertFalse(result.isError, result.content)
                 self.assertEqual(result.structuredContent["plan"]["budget"]["target"], 10000)
+                result = await client.call_tool("get_note", {"note_key": note_key})
+                self.assertFalse(result.isError, result.content)
+                self.assertEqual(result.structuredContent["note"]["markdown"], "# Sample note")
 
         asyncio.run(scenario())

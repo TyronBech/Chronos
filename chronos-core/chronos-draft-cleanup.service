@@ -1,0 +1,13 @@
+[Unit]
+Description=Remove expired Chronos drafts
+After=postgresql.service
+
+[Service]
+Type=oneshot
+User=chronoscore
+Group=chronoscore
+ExecStart=/opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py expire-drafts
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
