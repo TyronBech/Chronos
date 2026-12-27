@@ -2,6 +2,10 @@
 
 This release stages a goal from Hermes, saves the approved revision in PostgreSQL, and creates an Obsidian note. The VM setup already needs the `hermes` and `chronoscore` users, the socket-only `chronos` database with `pgvector`, and the `/srv/chronos/vault` vault. Goal lookup in this release uses a key such as `iphone-goal`.
 
+## Updating an installed VM
+
+Quit active Hermes chats, then download and extract the updated code. From the updated `chronos-core` folder, rerun `sudo bash install.sh` as your normal Ubuntu user. Reopen Hermes using your existing MCP configuration.
+
 ## 1. Transfer and install
 
 1. Upload `chronos-core.zip` to your Restricted Google Drive location on Windows. Use your Ubuntu browser to download it inside the VM. In Ubuntu Files, open Downloads and extract the archive. The extracted folder is `chronos-core`.
@@ -33,22 +37,15 @@ If the MCP setup shows a tool picker, enable `propose_goal` and `get_goal`, then
 
 If `hermes mcp add` cannot detect the tools, run `id` in the Hermes shell and check for `chronos-mcp` in the group list. A fresh `sudo -iu hermes` gets the new membership. From your normal account, `sudo systemctl status chronos-core.socket` should show that the socket is listening.
 
-## 3. Propose and approve the iPhone goal
+## 3. Save the iPhone goal from Hermes
 
-1. Run `hermes sessions` and select **Plan an iPhone upgrade**. If your version lists sessions in the terminal instead, start it with `hermes chat --resume` followed by the session ID. Ask, “Use the Chronos `propose_goal` tool to save the confirmed iPhone plan in this conversation under `iphone-goal`. Keep the spending target, hard ceiling, storage change and reason, and tentative dates separate. Tell me the proposal ID.”
-2. Hermes should report **approval_required** and a number. Open another Ubuntu Terminal tab under your normal Ubuntu account. Replace `1` below with the proposal ID that Hermes actually returned.
+1. Run `hermes sessions` and select **Plan an iPhone upgrade**, or open a new Hermes chat for a new goal.
+2. Ask, “Use Chronos to save my confirmed iPhone plan under `iphone-goal`.” Core shows the proposed goal in an approval panel. Review it, then choose **Yes** to save it to PostgreSQL and publish the Obsidian note.
+3. Open **Goals → iphone-goal** in Obsidian. Declining or dismissing the prompt leaves the draft unapproved.
 
-```bash
-sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py show 1
-```
+If your Hermes session cannot display the prompt, it returns a pending proposal ID. From your normal Ubuntu terminal, use `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py show 1` to review the record. Use the same command with `approve` in place of `show` to approve it. Replace `1` with the ID Hermes returned.
 
-3. Review the proposed values against your plan. If anything is wrong, correct it in Hermes and review the new proposal. If it is correct, approve that ID.
-
-```bash
-sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py approve 1
-```
-
-The approval command should report a note at `/srv/chronos/vault/Goals/iphone-goal.md`. Open **Goals → iphone-goal** in the Chronos Obsidian vault. Check the storage change and reasoning, spending target, and ceiling. If the command reports the goal was approved but publication failed, fix the vault access and rerun publication with `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py publish iphone-goal`.
+If Core reports that the goal is approved but publication failed, run `sudo -u chronoscore /opt/chronos-core/venv/bin/python /opt/chronos-core/chronos.py publish iphone-goal` after checking vault permissions.
 
 ## 4. Recall it in a fresh chat
 

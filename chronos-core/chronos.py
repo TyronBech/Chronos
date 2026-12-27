@@ -12,6 +12,7 @@ from uuid import uuid4
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
+from pydantic import BaseModel, Field, StrictBool, ValidationError
 from goals import CoreError, GoalPlan, check_key, render_note
 
 
@@ -141,18 +142,59 @@ class Core:
             return target
 
 
+class SaveGoalConfirmation(BaseModel):
+    save_goal: StrictBool = Field(description="Choose Yes to save the reviewed goal to Chronos.")
+
+
+async def propose_in_chat(core, goal_key, plan, confirm):
+    proposal = core.propose(goal_key, plan)
+    if proposal["status"] != "approval_required":
+        return proposal
+
+    proposal_id = proposal["proposal_id"]
+    preview = render_note(goal_key, {"id": proposal_id, "plan": plan.model_dump(mode="json")})
+    answer = await confirm(f"Save this goal to Chronos?\n\n{preview}")
+    if answer is None:
+        return proposal
+    if answer is not True:
+        return {
+            **proposal,
+            "status": "not_approved",
+            "message": "The goal is still pending. Ask again only if the user requests it.",
+        }
+
+    note = core.approve(proposal_id)
+    return {
+        "status": "approved",
+        "goal_key": goal_key,
+        "revision_id": proposal_id,
+        "obsidian_note": f"Goals/{note.name}",
+    }
+
+
 def build_server(core):
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import Context, FastMCP
+    from mcp.shared.exceptions import McpError
 
     server = FastMCP(
         "Chronos Core",
-        instructions="Use only explicitly requested personal goal changes. A proposal is pending until the owner approves it locally. Recall uses approved records.",
+        instructions="Use only explicitly requested personal goal changes. The proposal tool shows the owner a confirmation. Recall uses approved records.",
     )
 
     @server.tool()
-    def propose_goal(goal_key: str, plan: GoalPlan) -> dict[str, Any]:
-        """Stage a user-requested goal. Keep budget amounts distinct and include reasons and unknowns."""
-        return core.propose(goal_key, plan)
+    async def propose_goal(goal_key: str, plan: GoalPlan, ctx: Context) -> dict[str, Any]:
+        """Propose a requested goal and show an approval prompt. Keep budget amounts, reasons, and unknowns distinct."""
+        async def confirm(message):
+            try:
+                async with asyncio.timeout(120):
+                    response = await ctx.elicit(message=message, schema=SaveGoalConfirmation)
+            except (McpError, ValidationError, TimeoutError):
+                return None
+            if response.action != "accept":
+                return False
+            return getattr(response.data, "save_goal", None) is True
+
+        return await propose_in_chat(core, goal_key, plan, confirm)
 
     @server.tool()
     def get_goal(goal_key: str) -> dict[str, Any]:

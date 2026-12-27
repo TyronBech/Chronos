@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chronos-core"))
-from chronos import Core
+from chronos import Core, propose_in_chat
 from goals import CoreError, GoalPlan
 
 
@@ -70,10 +70,48 @@ class GoalMemoryTests(unittest.TestCase):
         self.assertEqual(self.core.recall(self.key)["status"], "approved")
         self.assertTrue(self.core.publish(self.key).is_file())
 
+    def test_chat_confirmation_publishes_only_after_yes(self):
+        async def reply(message):
+            self.assertIn("Target: PHP 10,000", message)
+            self.assertIn("Spending ceiling: PHP 12,000", message)
+            self.assertEqual(self.core.recall(self.key)["status"], "not_found")
+            return True
+
+        saved = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), reply))
+        self.assertEqual(saved["status"], "approved")
+        self.assertTrue((self.vault / f"{self.key}.md").is_file())
+        self.assertEqual(self.core.recall(self.key)["revision_id"], saved["revision_id"])
+
+        async def should_not_prompt(_message):
+            self.fail("An unchanged approved goal triggered another write prompt.")
+
+        repeated = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), should_not_prompt))
+        self.assertEqual(repeated["status"], "already_approved")
+
+    def test_decline_or_unavailable_prompt_leaves_goal_pending(self):
+        for answer, expected_status in (
+            (False, "not_approved"), (None, "approval_required"), ("yes", "not_approved")
+        ):
+            with self.subTest(answer=answer):
+                async def reply(_message):
+                    return answer
+
+                result = asyncio.run(propose_in_chat(self.core, self.key, sample_plan(), reply))
+                self.assertEqual(result["status"], expected_status)
+                self.assertIsNone(self.core.show(result["proposal_id"])["approved_at"])
+                self.assertEqual(self.core.recall(self.key)["status"], "not_found")
+                self.assertFalse(list(self.vault.iterdir()))
+
     @unittest.skipUnless(importlib.util.find_spec("mcp"), "MCP Python SDK is unavailable")
     def test_mcp_save_then_recall_in_a_fresh_session(self):
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
+        from mcp.types import ElicitResult
+
+        async def confirm(_context, params):
+            self.assertIn("Camera goal", params.message)
+            self.assertIn("save_goal", params.requestedSchema["properties"])
+            return ElicitResult(action="accept", content={"save_goal": True})
 
         async def scenario():
             core_path = Path(__file__).resolve().parents[1] / "chronos-core"
@@ -82,14 +120,14 @@ class GoalMemoryTests(unittest.TestCase):
                 f"build_server(Core({self.dsn!r}, Path({str(self.vault)!r}))).run()"
             )
             server = StdioServerParameters(command=sys.executable, args=["-c", code], cwd=core_path)
-            async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as client:
+            async with stdio_client(server) as (reader, writer), ClientSession(
+                reader, writer, elicitation_callback=confirm
+            ) as client:
                 await client.initialize()
                 self.assertEqual({tool.name for tool in (await client.list_tools()).tools}, {"propose_goal", "get_goal"})
                 result = await client.call_tool("propose_goal", {"goal_key": self.key, "plan": sample_plan().model_dump()})
                 self.assertFalse(result.isError, result.content)
-                proposal_id = result.structuredContent["proposal_id"]
-
-            self.core.approve(proposal_id)
+                self.assertEqual(result.structuredContent["status"], "approved")
             async with stdio_client(server) as (reader, writer), ClientSession(reader, writer) as client:
                 await client.initialize()
                 result = await client.call_tool("get_goal", {"goal_key": self.key})

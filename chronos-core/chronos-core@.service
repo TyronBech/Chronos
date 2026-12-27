@@ -14,5 +14,6 @@ UMask=0027
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
+ReadWritePaths=/srv/chronos/vault/Goals
 ProtectHome=yes
 RestrictAddressFamilies=AF_UNIX
