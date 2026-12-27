@@ -1,0 +1,14 @@
+[Unit]
+Description=Chronos Core local MCP socket
+
+[Socket]
+ListenStream=/run/chronos-core.sock
+SocketUser=chronoscore
+SocketGroup=chronos-mcp
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
