@@ -1,0 +1,14 @@
+[Unit]
+Description=Private Chronos Hermes memory file service
+
+[Socket]
+ListenStream=/run/chronos-memory.sock
+SocketUser=chronoscore
+SocketGroup=chronoscore
+SocketMode=0600
+Accept=yes
+MaxConnections=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

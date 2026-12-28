@@ -40,3 +40,24 @@ CREATE OR REPLACE VIEW chronos_current_memories AS
      FROM chronos_note_revisions
      WHERE approved_at IS NOT NULL
      ORDER BY note_key, id DESC);
+
+CREATE TABLE IF NOT EXISTS chronos_hermes_memory_revisions (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    file_key text NOT NULL CHECK (file_key IN ('user', 'memory')),
+    based_on bigint REFERENCES chronos_hermes_memory_revisions(id),
+    note jsonb NOT NULL CHECK (jsonb_typeof(note) = 'object'),
+    submitted_at timestamptz NOT NULL DEFAULT now(),
+    approved_at timestamptz
+);
+
+CREATE INDEX IF NOT EXISTS chronos_hermes_memory_pending_idx
+    ON chronos_hermes_memory_revisions (submitted_at) WHERE approved_at IS NULL;
+
+CREATE INDEX IF NOT EXISTS chronos_hermes_memory_approved_idx
+    ON chronos_hermes_memory_revisions (file_key, id DESC) WHERE approved_at IS NOT NULL;
+
+ALTER TABLE chronos_note_revisions
+    ADD COLUMN IF NOT EXISTS approval_source text CHECK (approval_source = 'automatic');
+
+ALTER TABLE chronos_hermes_memory_revisions
+    ADD COLUMN IF NOT EXISTS approval_source text CHECK (approval_source = 'automatic');

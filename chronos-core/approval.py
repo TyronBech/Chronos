@@ -109,7 +109,10 @@ def review():
     match decision.strip().lower():
         case "y":
             saved = call_owner_socket("approve", **reference)
-            print(f"Saved to PostgreSQL and Obsidian: {saved['path']}")
+            if record["kind"] == "memory-file":
+                print(f"Updated {saved['path']}. Open a fresh Hermes chat to load the change.")
+            else:
+                print(f"Saved to PostgreSQL and Obsidian: {saved['path']}")
         case "n":
             call_owner_socket("decline", **reference)
             print("Draft discarded from PostgreSQL.")

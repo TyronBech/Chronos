@@ -1,0 +1,20 @@
+[Unit]
+Description=Read or update Hermes memory entries
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+RuntimeMaxSec=15s
+User=hermes
+Group=hermes
+ExecStart=/opt/chronos-core/venv/bin/python -B /opt/chronos-core/memory_files.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/hermes/.hermes/memories
+RestrictAddressFamilies=AF_UNIX

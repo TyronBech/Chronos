@@ -12,9 +12,9 @@ The VM setup needs the `hermes` and `chronoscore` users, the socket-only `chrono
    sudo bash install.sh
    ```
 
-   The installer checks PostgreSQL and pgvector, sets up semantic search and both local sockets, and starts the draft cleanup timer. Existing approved revisions stay intact. Old unanswered drafts expire under the new policy.
+   The installer checks PostgreSQL and pgvector, sets up semantic search and the local Chronos sockets, and starts the draft cleanup timer. Existing approved revisions stay intact. Old unanswered drafts expire under the new policy.
 2. Sign out of Ubuntu and sign in again so your normal account picks up the new approval group. Keep the dedicated `hermes` account outside the owner review and administrator groups.
-3. If Hermes is already connected to Chronos, the tool names and MCP server address stay the same. A fresh `chronos-chat` session discovers the updated tools. For a new Hermes installation, run:
+3. If Hermes is already connected to Chronos, the existing tool names and MCP server address stay the same. Run `hermes mcp configure chronos` as the Hermes user to enable the new memory tools. For a new Hermes installation, run:
 
    ```bash
    sudo -iu hermes
@@ -24,7 +24,7 @@ The VM setup needs the `hermes` and `chronoscore` users, the socket-only `chrono
    exit
    ```
 
-   Enable `propose_goal`, `get_goal`, `propose_note`, `get_note`, and `search_memories`. If you use the project SOUL template, update your guest copy from [chronos-soul.md](chronos-soul.md). [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
+   Enable `propose_goal`, `get_goal`, `propose_note`, `get_note`, `search_memories`, `get_memory_file`, `propose_memory_file`, `remember_note`, and `remember_memory`. If you use the project SOUL template, update your guest copy from [chronos-soul.md](chronos-soul.md). [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
 
 ## Use the owner review panel
 
@@ -43,6 +43,23 @@ Ask Hermes to stage the approved profile draft as a note under `personal-profile
 Quit the current Hermes conversation and start a fresh `chronos-chat`. Ask Hermes to load the approved `personal-profile` note. For a revision, ask it to change the relevant details and then approve the new draft. Ask for the revision IDs to recall an earlier approved version.
 
 The same workflow works for goals. For example, ask Hermes to stage a goal under `camera-goal`, review it with F8, then use `get_goal` in a fresh chat to recall it.
+
+## Update Hermes memory through Chronos
+
+- **SOUL.md** is owner-managed standing guidance. Edit `~/.hermes/SOUL.md` from the Hermes account, then start a fresh chat to load the change. [Hermes personality guide](https://hermesagent.com/docs/user-guide/features/personality#where-to-edit-it)
+- **USER.md** holds short personal preferences. **MEMORY.md** holds compact observations and conventions. Ask Hermes to read the current entries with `get_memory_file`, then use `propose_memory_file` with the updated entry list. Chronos keeps Hermes's entry format and uses the default budgets of 1,375 characters for USER.md and 2,200 for MEMORY.md.
+- Review the exact file and draft with **F8**. Chronos saves the file and records the approved revision in PostgreSQL. If the file changed after the proposal was prepared, ask Hermes to fetch it and propose the revision again. Start a fresh chat to load approved changes into Hermes's context.
+- To route profile writes through Chronos in the CLI, switch off the built-in **Memory** toolset in `hermes tools`. Leave the `memory.memory_enabled` and `memory.user_profile_enabled` configuration settings enabled so Hermes still loads the files. `hermes config set memory.write_approval true` also keeps Hermes's own approval requirement for any native memory tools or background reviews that are active elsewhere. [Hermes memory configuration](https://hermesagent.com/docs/user-guide/features/memory#configuration)
+
+Use `propose_note` to create or revise other Markdown topics managed in Chronos's Obsidian **Notes** folder. The Hermes memory tools target USER.md and MEMORY.md.
+
+## Automatic memory
+
+From the extracted code, run `sudo bash install.sh --automatic-memory` to enable automatic Chronos memory. As the Hermes account, run `hermes mcp configure chronos` to enable `remember_note` and `remember_memory`. Start a fresh `chronos-chat`. Use the current [Chronos SOUL template](chronos-soul.md) as a reference if an older customized SOUL.md still instructs Hermes to request approval for every memory.
+
+- Hermes can save meaningful notes and concise memory entries during conversation. Chronos records automatic revisions in PostgreSQL and puts Markdown notes in Obsidian. `get_note` shows their save source and revision history.
+- Short, durable preferences go to USER.md. Established observations and conventions go to MEMORY.md. Use a note for longer context, a lesson, or the reasons behind a decision. A trial can be remembered with its intended review point while its adoption remains open.
+- Chronos rejects automatic writes while the setting is off. Goal changes go through F8. The owner edits SOUL.md directly. Run `sudo bash install.sh --review-memory` to switch routine memory back to F8. Upgrades without either flag retain the selected mode.
 
 ## Search by meaning
 
