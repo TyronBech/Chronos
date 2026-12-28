@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "chronos-core"))
@@ -70,9 +71,9 @@ class NoteMemoryTests(unittest.TestCase):
         handle_request({"operation": "approve", "kind": "note", "proposal_id": updated_id}, cores)
 
         latest = NoteCore(self.dsn, self.vault).recall(self.key)
-        self.assertEqual(latest["note"], new_note.model_dump())
+        self.assertEqual(latest["note"], new_note.model_dump(exclude_none=True))
         self.assertEqual([item["revision_id"] for item in latest["history"]], [updated_id, initial_id])
-        self.assertEqual(self.core.recall(self.key, initial_id)["note"], self.first.model_dump())
+        self.assertEqual(self.core.recall(self.key, initial_id)["note"], self.first.model_dump(exclude_none=True))
         with self.assertRaisesRegex(CoreError, "no longer awaiting"):
             handle_request({"operation": "decline", "kind": "note", "proposal_id": updated_id}, cores)
         with self.core.connect() as conn:
@@ -81,6 +82,64 @@ class NoteMemoryTests(unittest.TestCase):
                 (self.key,),
             ).fetchall()
         self.assertEqual(rows, [{"revision_id": updated_id}])
+
+    def test_move_keeps_key_content_and_folder_on_following_revision(self):
+        marker = self.vault.parent / f"{self.key}-automatic"
+        self.enterContext(patch("chronos.AUTOMATIC_MEMORY", marker))
+        initial = self.core.propose(self.key, self.first)["proposal_id"]
+        self.core.approve(initial)
+        self.assertEqual(self.core.create_folder("Learning")["target"], "Notes/Learning")
+        self.assertEqual(self.core.list_folders()["folders"], ["Learning"])
+        move = self.core.move(self.key, "Learning", initial)
+        self.assertEqual(move["status"], "approval_required")
+        target = f"Notes/Learning/{self.key}.md"
+        self.assertEqual(self.core.preview(move["proposal_id"])["target"], target)
+        reference = {"operation": "approve", "kind": "note", "proposal_id": move["proposal_id"]}
+        self.assertEqual(handle_request(reference, {"note": self.core})["path"], target)
+        self.assertFalse((self.vault / f"{self.key}.md").exists())
+        self.assertEqual((self.vault / "Learning" / f"{self.key}.md").read_bytes(), self.first.markdown.encode())
+        self.assertEqual(self.core.recall(self.key, initial)["target"], f"Notes/{self.key}.md")
+
+        revised = MarkdownNote(title="Revised", markdown="A revised note.")
+        next_id = self.core.propose(self.key, revised, expected_revision_id=move["proposal_id"])["proposal_id"]
+        self.assertEqual(self.core.approve(next_id).parent.name, "Learning")
+        with self.assertRaisesRegex(CoreError, "draft's base"):
+            self.core.move(self.key, None, initial)
+        self.assertEqual(self.core.recall(self.key)["revision_id"], next_id)
+
+    def test_move_refuses_to_overwrite_an_unrelated_note(self):
+        marker = self.vault / "automatic-mode"
+        marker.touch()
+        self.enterContext(patch("chronos.AUTOMATIC_MEMORY", marker))
+        initial = self.core.propose(self.key, self.first, automatic=True)["revision_id"]
+        self.core.create_folder("Career")
+        destination = self.vault / "Career" / f"{self.key}.md"
+        destination.write_text("An unrelated note.", encoding="utf-8")
+        with self.assertRaisesRegex(CoreError, "different file"):
+            self.core.move(self.key, "Career", initial)
+        self.assertEqual(self.core.recall(self.key)["revision_id"], initial)
+        self.assertEqual(destination.read_text(encoding="utf-8"), "An unrelated note.")
+        destination.unlink()
+        saved = self.core.move(self.key, "Career", initial)
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(self.core.recall(self.key)["target"], saved["target"])
+        returned = self.core.move(self.key, None, saved["revision_id"])
+        self.assertEqual(returned["target"], f"Notes/{self.key}.md")
+        self.assertFalse(destination.exists())
+
+    def test_category_paths_cannot_point_outside_notes(self):
+        for name in ("../Career", "Notes/Career", r"C:\Career", ".obsidian", "secrets"):
+            with self.subTest(name=name), self.assertRaises(CoreError):
+                self.core.create_folder(name)
+        with tempfile.TemporaryDirectory(dir=self.vault.parent) as other:
+            link = self.vault / "External"
+            try:
+                link.symlink_to(other, target_is_directory=True)
+            except (NotImplementedError, OSError):
+                return
+            with self.assertRaisesRegex(CoreError, "ordinary directories"):
+                self.core.create_folder("External")
+            self.assertNotIn("External", self.core.list_folders()["folders"])
 
     def test_vector_search_excludes_pending_and_superseded_notes(self):
         with self.core.connect() as conn:

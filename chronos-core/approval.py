@@ -35,7 +35,7 @@ def handle_request(request, cores):
         case "preview":
             return core.preview(proposal_id)
         case "approve":
-            return {"path": f"{core.folder}/{core.approve(proposal_id).name}"}
+            return {"path": core.published_path(core.approve(proposal_id))}
         case "decline":
             core.decline(proposal_id)
             return {"discarded": True}

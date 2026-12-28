@@ -24,7 +24,7 @@ The VM setup needs the `hermes` and `chronoscore` users, the socket-only `chrono
    exit
    ```
 
-   Enable `propose_goal`, `get_goal`, `propose_note`, `get_note`, `search_memories`, `get_memory_file`, `propose_memory_file`, `remember_note`, and `remember_memory`. If you use the project SOUL template, update your guest copy from [chronos-soul.md](chronos-soul.md). [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
+   Enable `propose_goal`, `get_goal`, `propose_note`, `get_note`, `search_memories`, `get_memory_file`, `propose_memory_file`, `remember_note`, `remember_memory`, `list_note_folders`, `create_note_folder`, and `move_note`. If you use the project SOUL template, update your guest copy from [chronos-soul.md](chronos-soul.md). [Hermes MCP setup](https://hermesagent.com/docs/user-guide/features/mcp)
 
 ## Use the owner review panel
 
@@ -52,6 +52,14 @@ The same workflow works for goals. For example, ask Hermes to stage a goal under
 - To route profile writes through Chronos in the CLI, switch off the built-in **Memory** toolset in `hermes tools`. Leave the `memory.memory_enabled` and `memory.user_profile_enabled` configuration settings enabled so Hermes still loads the files. `hermes config set memory.write_approval true` also keeps Hermes's own approval requirement for any native memory tools or background reviews that are active elsewhere. [Hermes memory configuration](https://hermesagent.com/docs/user-guide/features/memory#configuration)
 
 Use `propose_note` to create or revise other Markdown topics managed in Chronos's Obsidian **Notes** folder. The Hermes memory tools target USER.md and MEMORY.md.
+
+## Organize notes in Obsidian
+
+Ask Hermes to create a category such as **Learning**, **Career**, or **Personal**. Each category is a real subfolder under `Notes/`. Hermes can select a category when saving a new note.
+
+To refile an existing Chronos note, ask Hermes to move it by title or key. Chronos keeps the key and Markdown content and records the new location as a revision. Moves follow the current memory mode. Automatic mode saves directly, and review mode stages the move for F8. Later content edits keep the selected folder unless another is specified. Ask to move a note back to **Notes** to return it to the root.
+
+Example: “Create a Learning folder in Obsidian and move my Linux learning log there.”
 
 ## Automatic memory
 
